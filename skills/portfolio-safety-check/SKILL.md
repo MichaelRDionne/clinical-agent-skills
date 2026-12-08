@@ -79,8 +79,23 @@ Maintain a **private, versioned file** of the specific terms that must never app
 ```bash
 ML="<path-to-your-private>/match-list.grep"
 # Working tree — all categories (employers, vendors, people, codenames, matter vocabulary) in ONE pass
-grep -v '^#' "$ML" | grep -rniE --exclude-dir=.git -f - .
+grep -vE '^(#|$)' "$ML" | grep -rniE --exclude-dir=.git -f - .
 ```
+
+**Strip blank lines too.** `grep -vE '^(#|$)'` rather than `grep -v '^#'`, and the reason is worth more than the two characters. A blank separator line between sections survives a comment-only strip, and an empty pattern in `-f` matches **every input line** under POSIX grep. One stray blank turns the gate into a firehose that reports a hit on every line of every file it walks. Earlier versions of the template beside this skill shipped five blank separators next to a documented `grep -v '^#'`, so copying it as-published reproduced the defect.
+
+Be precise about how this hurts you, because the obvious guess is wrong. In the three places the list is used as a *leak gate* — the step-1 sweep, step 4's history count, the remediation live verify — an everything-matching list fails loud and fails closed. Every line is a hit, the count blows past any recorded baseline, and the live verify that demands `0` returns a large number. Nothing silently passes. The damage is that your real findings are now buried in thousands of lines of noise, and an operator who meets that wall twice starts skimming the gate's output, which is how a screen quietly stops being one.
+
+The genuinely silent failure is the other direction: any check that asks **"does this list cover term X?"** answers yes for every X, including terms nobody ever added. Coverage checks, drift checks, and "is my new codename protected" checks all read clean while measuring nothing. Guard that with a canary — a nonsense token the list must *never* match:
+
+```bash
+grep -cvE '^(#|$)' "$ML"   # real patterns — compare against what you expect
+grep -c  '^$'      "$ML"   # must be 0
+printf 'zzqxnotacodename\n' | grep -qiE -f <(grep -vE '^(#|$)' "$ML") \
+  && echo "BROKEN: the list matches everything"
+```
+
+One more trap worth naming: some implementations — ugrep among them — ignore empty patterns entirely and mask all of this. A clean run on your machine is no evidence your list is well-formed, and the same list on a GNU or BSD grep box behaves differently. Use `#` for section spacing in the list itself, and the data stays safe even for a reader running the older command.
 
 **One file, every pass — never re-type a term list inline.** This is a rule rather than a style preference, and it was written after a near-miss: a pre-merge safety grep and the post-push live verify each carried their own hand-typed list, the two lists had drifted apart, and the shorter one happened to be the pass gating the irreversible step. The publish was clean anyway, which is the part worth noticing — an inline list fails silently and looks identical to a real screen right up until the day it doesn't. Every pass in this skill now reads `$ML`: step 1, step 4's history scan, and the remediation live verify.
 
@@ -88,14 +103,21 @@ Interpretation: **any hit on an employer/vendor/person term in a public-bound re
 
 ### 2. Standard secrets/PII sweep
 
+Run the key prefixes **case-sensitively** and everything else case-insensitively. Real key prefixes are fixed-case literals — `AIza`, `AKIA`, `ghp_`, `gho_`, `sk-`, `xox[bap]-` — so `-i` buys nothing and costs precision. It matters most on notebooks and anything else carrying base64: a repo of coursework notebooks here produced three `AIza` hits across two files under `-i`, every one of them a mixed-case substring (`AiZA`, `aiza`, `AIZA`) straddling a boundary inside an inline PNG payload, and **zero** hits with `-i` dropped. Each false positive costs a manual read of a base64 blob to dismiss, which is how a sweep stops getting run.
+
 ```bash
-grep -rniE --exclude-dir=.git \
+# key prefixes — case-SENSITIVE, no -i
+LC_ALL=C grep -rnE --exclude-dir=.git \
   'sk-[A-Za-z0-9]{20}|ghp_[A-Za-z0-9]{20}|gho_|AKIA[0-9A-Z]{16}|xox[bap]-|AIza[A-Za-z0-9_-]{30}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' .
+# addresses and phone numbers — case-insensitive is correct here
 grep -rniE --exclude-dir=.git \
   '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|\(?[0-9]{3}\)?[-. ][0-9]{3}[-. ][0-9]{4}' . \
   | grep -viE 'example\.com|noreply|users\.noreply\.github|schema|@types'
-grep -rn --exclude-dir=.git '/Users/<your-username>' .
+# absolute home paths — also case-sensitive, or REST routes like /users/alice flood the result
+LC_ALL=C grep -rnE --exclude-dir=.git '/Users/[A-Za-z0-9._-]+|[A-Za-z]:\\+Users\\+[A-Za-z0-9._-]+|/home/[a-z_][a-z0-9_-]*' .
 ```
+
+Post-filter the generic OS and CI fixtures at triage rather than by narrowing the pattern: `/Users/Shared`, `/home/runner`, and a documentation placeholder like `PS C:\Users\...` are noise, while `/Users/<a real short name>` is the finding. Keeping the pattern wide and dismissing per-hit is the same discipline step 1 asks for, and for the same reason — a narrowed pattern is a permanent blind spot, while a dismissed hit is a decision you can re-read.
 
 If `gitleaks` is installed, `gitleaks detect --source . -v` replaces the first block and adds history coverage. Don't block on installing it — the greps cover the categories.
 
@@ -129,7 +151,7 @@ This trailer check is deliberately narrow — two literal patterns, run against 
 git log --all --pretty=format: --name-only --diff-filter=A | sort -u
 
 # Match-list terms anywhere in any historical blob — same canonical file step 1 reads
-git grep -iE -f <(grep -v '^#' "$ML") $(git rev-list --all) -- . | head -50
+git grep -iE -f <(grep -vE '^(#|$)' "$ML") $(git rev-list --all) -- . | head -50
 
 # Match-list terms in COMMIT MESSAGES — a distinct surface the blob scan above never
 # touches. `git grep <rev>` searches tracked FILE CONTENT at that revision; it does not
@@ -137,7 +159,7 @@ git grep -iE -f <(grep -v '^#' "$ML") $(git rev-list --all) -- . | head -50
 # invisible to the line above and to GitHub's search/code index. This is the exact
 # gap that let the (d) leak survive in public commit messages after the tree copy
 # was already fixed.
-git log --all --format='%B' | grep -icE -f <(grep -v '^#' "$ML")
+git log --all --format='%B' | grep -icE -f <(grep -vE '^(#|$)' "$ML")
 ```
 
 If you already accepted a historical exposure — a term that only ever appeared in commit messages, and you declined history rewrite as riskier than leaving it — record that count next to the command. Future runs compare against the recorded baseline. A higher count is new. Do not drop the term from the match list to make the number go away; either move reopens the decision you already made. Any other repo should read 0.
@@ -198,7 +220,7 @@ Order matters. Private-first because it's fast, reversible, and stops new indexi
    SHA=$(gh api repos/<user>/<repo>/branches/<default-branch> --jq '.commit.sha')
    curl -s "https://raw.githubusercontent.com/<user>/<repo>/$SHA/README.md" > /tmp/served.md
    wc -c /tmp/served.md                                # must differ from the pre-push size
-   grep -icE -f <(grep -v '^#' "$ML") /tmp/served.md   # must be 0
+   grep -icE -f <(grep -vE '^(#|$)' "$ML") /tmp/served.md   # must be 0
    curl -s -o /dev/null -w '%{http_code}\n' \
      "https://raw.githubusercontent.com/<user>/<repo>/$SHA/<old-renamed-path>"   # must be 404
    ```
@@ -223,3 +245,5 @@ Order matters. Private-first because it's fast, reversible, and stops new indexi
 (1) New employer, vendor, named work contact, or internal model/project codename → add it to `match-list.grep` the same session you learn of it, and bump the file's version line. Codenames are (d): the same mechanical gate as an employer or vendor name once they are on the list. (2) A new public surface class (Pages site, gists, org account) → extend the sweep commands. (3) Any future incident → append what was missed and which check would have caught it.
 
 Verify a list change the way you'd verify any other gate: plant a known-positive fixture containing a term the new version adds, confirm the grep fires on it, then re-sweep the real tree. A match list nobody has seen fail is a match list nobody has tested.
+
+Plant the fixture **inside the directory the real scan walks**. A fixture sitting outside that tree, where the command never reaches it, proves the regex compiles and nothing else. Two numbers close this out: the fixture fires once per pattern, and the identical command with the fixture removed returns zero. Carry the step-1 canary here too — a list that matches everything also matches `zzqxnotacodename`, so asserting that token stays unmatched is what keeps a malformed list from certifying itself.

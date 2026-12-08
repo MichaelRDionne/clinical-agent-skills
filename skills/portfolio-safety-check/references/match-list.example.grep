@@ -1,5 +1,5 @@
 # Canonical public-exposure match list — TEMPLATE
-# v1. Copy this to `match-list.grep` alongside it, replace every placeholder with
+# v2. Copy this to `match-list.grep` alongside it, replace every placeholder with
 # your own real terms, and keep YOUR filled copy out of any public repo — the
 # filled file is an inventory of exactly the names you are trying to protect.
 # Add `references/match-list.grep` to .gitignore, or keep it in private notes and
@@ -14,8 +14,30 @@
 # pre-merge check a session improvises. Bump the version + date on any term change.
 #
 # FORMAT: one extended-regex (ERE) pattern per line, matched case-insensitively.
-# Comment lines start with '#' — strip them before use:
-#   grep -v '^#' match-list.grep | grep -rniE --exclude-dir=.git -f - .
+# Comment lines start with '#' — strip them before use. Strip blank lines in the
+# same expression:
+#   grep -vE '^(#|$)' match-list.grep | grep -rniE --exclude-dir=.git -f - .
+#
+# USE '#' FOR SECTION SPACING, NEVER A BLANK LINE. This is why v2 exists. A blank
+# line survives `grep -v '^#'`, and an empty pattern in `-f` matches every input
+# line under POSIX grep — so a list with one stray blank separator reports a hit on
+# every line of every file it walks. v1 of this template shipped five blank
+# separators and documented the `grep -v '^#'` strip, so copying it as-published
+# reproduced the defect.
+#
+# How it hurts you, stated precisely. Used as a LEAK GATE the broken list fails
+# loud and fails closed: every line is a hit, the history count blows past your
+# baseline, and the live verify that demands 0 returns a large number. The cost is
+# that real findings drown in noise and you learn to skim the gate. The SILENT
+# failure is the other direction — any check asking "does this list cover term X?"
+# answers yes for every X, so coverage and drift checks read clean while measuring
+# nothing. Some implementations (ugrep, for one) ignore empty patterns and mask all
+# of it, which means a clean result on your machine is no evidence the list is
+# well-formed. Assert all three:
+#   grep -cvE '^(#|$)' match-list.grep    # real patterns — is this the number you expect?
+#   grep -c  '^$'      match-list.grep    # must be 0
+#   printf 'zzqxnotacodename\n' | grep -qiE -f <(grep -vE '^(#|$)' match-list.grep) \
+#     && echo "BROKEN: the list matches everything"
 #
 # INTERPRETATION (same as step 1 of the skill): any hit in a public-bound repo is
 # a finding; the question is genericize / delete / deliberate-approved
@@ -24,27 +46,27 @@
 # regulatory-matter vocabulary has no approved bucket at all. Eyeball every hit;
 # generic-word collisions are dismissed per-hit and never by trimming the list,
 # because a trimmed list re-creates the failure this file exists to prevent.
-
+#
 # --- employers / practices / brands ---
 your-employer-name
 your-practice-brand
 former-employer
-
+#
 # --- vendors / products tied to the real job ---
 your-ehr-vendor
 your-lab-vendor
 your-messaging-vendor
 vendor-tool-prefix-
-
+#
 # --- people (colleagues / contacts — roles are fine, names never) ---
 supervisor-surname
 colleague-surname
 attorney-surname
-
+#
 # --- internal content / character / codenames ---
 internal-project-codename
 teaching-character-name
-
+#
 # --- matter vocabulary — zero tolerance, no approved bucket ---
 regulator-name
 your-case-number
