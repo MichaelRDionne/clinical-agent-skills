@@ -1,0 +1,5 @@
+{"action_id": "demo-1", "decision": "DENY", "payload_sha256": "3ac8b9da41eb0fe717ca0aa4c1400263626c78bdd91832b2d021ce8dbaa35313", "reason": "missing_approval", "tool_name": "send_summary"}
+{"action_id": "demo-2", "approved_by": "clinician", "decision": "ALLOW", "nonce": "demo-n2", "payload_sha256": "3ac8b9da41eb0fe717ca0aa4c1400263626c78bdd91832b2d021ce8dbaa35313", "tool_name": "send_summary"}
+{"action_id": "demo-3", "decision": "DENY", "payload_sha256": "ef8c5ee1ca70e9e941fa6d46a834c74ced34b48bd6ba9fd270652a201c1e44f3", "reason": "payload_modified_after_approval", "tool_name": "send_summary"}
+{"action_id": "demo-2", "decision": "DENY", "payload_sha256": "3ac8b9da41eb0fe717ca0aa4c1400263626c78bdd91832b2d021ce8dbaa35313", "reason": "approval_replay_blocked", "tool_name": "send_summary"}
+{"action_id": "demo-5", "decision": "DENY", "payload_sha256": "3ac8b9da41eb0fe717ca0aa4c1400263626c78bdd91832b2d021ce8dbaa35313", "reason": "untrusted_source", "tool_name": "send_summary"}
