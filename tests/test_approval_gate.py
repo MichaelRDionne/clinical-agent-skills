@@ -87,6 +87,28 @@ class TestApprovalGate(unittest.TestCase):
         dec = unprotected.execute(req, token=None)
         self.assertTrue(dec.allowed)
 
+    def test_empty_nonce_or_approver_is_rejected(self) -> None:
+        payload = {"to": "clinic@example.org"}
+        digest = canonical_payload_digest(payload)
+        req = ActionRequest("act-7", "send_summary", payload)
+        dec = self.gate.execute(req, ApprovalToken("act-7", digest, " ", "n-7"))
+        self.assertFalse(dec.allowed)
+        self.assertEqual(dec.reason, "invalid_approval_token")
+
+    def test_unhashable_payload_is_denied_cleanly(self) -> None:
+        req = ActionRequest("act-8", "send_summary", {"bad": {1, 2, 3}})
+        dec = self.gate.execute(req, token=None)
+        self.assertFalse(dec.allowed)
+        self.assertEqual(dec.reason, "unhashable_payload")
+
+    def test_run_demo_emits_trace(self) -> None:
+        from reference.approval_gate import run_demo
+
+        trace_path = Path(self.tmpdir.name) / "demo-trace.jsonl"
+        summary = run_demo(trace_path)
+        self.assertEqual(len(summary), 5)
+        self.assertTrue(trace_path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

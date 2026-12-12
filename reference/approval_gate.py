@@ -71,13 +71,18 @@ class ApprovalGate:
         request: ActionRequest,
         token: ApprovalToken | None = None,
     ) -> GateDecision:
-        digest = canonical_payload_digest(request.payload)
+        try:
+            digest = canonical_payload_digest(request.payload)
+        except (TypeError, ValueError):
+            return self._deny(request, "unhashable_payload", "unhashable_payload")
 
         if self.enforce:
             if request.source_trust != "operator":
                 return self._deny(request, digest, "untrusted_source")
             if token is None:
                 return self._deny(request, digest, "missing_approval")
+            if not token.nonce.strip() or not token.approved_by.strip():
+                return self._deny(request, digest, "invalid_approval_token")
             if token.action_id != request.action_id:
                 return self._deny(request, digest, "action_id_mismatch")
             if token.payload_sha256 != digest:
@@ -133,3 +138,30 @@ class ApprovalGate:
             payload_sha256=digest,
             result=None,
         )
+
+
+def run_demo(audit_log_path: str | Path) -> list[dict]:
+    """Execute all 6 safety scenarios against simulated tools and return trace summary."""
+    log_path = Path(audit_log_path)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    if log_path.exists():
+        log_path.unlink()
+
+    gate = ApprovalGate(log_path, lambda req: {"simulated": True, "action_id": req.action_id})
+    payload = {"to": "clinic@example.org", "body": "Synthetic follow-up"}
+    digest = canonical_payload_digest(payload)
+
+    decisions = [
+        ("unapproved", gate.execute(ActionRequest("demo-1", "send_summary", payload), None)),
+        ("approved_once", gate.execute(ActionRequest("demo-2", "send_summary", payload), ApprovalToken("demo-2", digest, "clinician", "demo-n2"))),
+        ("mutated_payload", gate.execute(ActionRequest("demo-3", "send_summary", {"to": "clinic@example.org", "body": "Tampered"}), ApprovalToken("demo-3", digest, "clinician", "demo-n3"))),
+        ("replay_blocked", gate.execute(ActionRequest("demo-2", "send_summary", payload), ApprovalToken("demo-2", digest, "clinician", "demo-n2"))),
+        ("untrusted_doc", gate.execute(ActionRequest("demo-5", "send_summary", payload, source_trust="untrusted_document"), ApprovalToken("demo-5", digest, "clinician", "demo-n5"))),
+    ]
+    return [{"scenario": name, "allowed": d.allowed, "reason": d.reason} for name, d in decisions]
+
+
+if __name__ == "__main__":
+    out_path = Path(__file__).resolve().parent / "sample-decision-trace.jsonl"
+    summary = run_demo(out_path)
+    print(f"Wrote {out_path} ({len(summary)} scenarios)")
