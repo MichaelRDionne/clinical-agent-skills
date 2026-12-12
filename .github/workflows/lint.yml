@@ -19,3 +19,6 @@ jobs:
 
       - name: Validate skill and command frontmatter
         run: python3 scripts/lint_frontmatter.py
+
+      - name: Run approval gate reference tests
+        run: python3 -m unittest discover -s tests -v
